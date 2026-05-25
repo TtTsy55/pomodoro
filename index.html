@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+  :root {
+    --bg: #1a1a2e;
+    --card: #16213e;
+    --text: #e0e0e0;
+    --text-secondary: #a0a0b8;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .container {
+    background: var(--card);
+    border-radius: 24px;
+    padding: 48px 40px 40px;
+    width: 380px;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+  }
+
+  .progress-ring-wrap {
+    position: relative;
+    width: 260px;
+    height: 260px;
+    margin: 0 auto 28px;
+  }
+
+  .progress-ring {
+    transform: rotate(-90deg);
+    width: 260px;
+    height: 260px;
+  }
+
+  .progress-ring .bg-circle {
+    fill: none;
+    stroke: #1e2d4a;
+    stroke-width: 8;
+  }
+
+  .progress-ring .fg-circle {
+    fill: none;
+    stroke-width: 8;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.95s linear, stroke 0.4s ease;
+  }
+
+  .timer-display {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 56px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 2px;
+  }
+
+  .mode-label {
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 3px;
+    margin-bottom: 24px;
+    color: var(--text-secondary);
+  }
+
+  .mode-label .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 8px;
+    vertical-align: middle;
+    position: relative;
+    top: -1px;
+  }
+
+  .buttons {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin-bottom: 28px;
+  }
+
+  button {
+    border: none;
+    border-radius: 12px;
+    padding: 12px 24px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    font-family: inherit;
+    outline: none;
+  }
+
+  button:active {
+    transform: scale(0.96);
+  }
+
+  .btn-primary {
+    color: #fff;
+    min-width: 120px;
+  }
+
+  .btn-primary:hover {
+    filter: brightness(1.1);
+  }
+
+  .btn-secondary {
+    background: #1e2d4a;
+    color: var(--text);
+  }
+
+  .btn-secondary:hover {
+    background: #2a3f66;
+  }
+
+  .session-dots {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .session-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #1e2d4a;
+    transition: all 0.3s ease;
+  }
+
+  .session-dot.done {
+    background: #e74c3c;
+    box-shadow: 0 0 8px rgba(231, 76, 60, 0.5);
+  }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="mode-label">
+    <span class="dot" id="modeDot"></span><span id="modeText">专注</span>
+  </div>
+
+  <div class="progress-ring-wrap">
+    <svg class="progress-ring" viewBox="0 0 260 260">
+      <circle class="bg-circle" cx="130" cy="130" r="120"/>
+      <circle class="fg-circle" id="progressCircle" cx="130" cy="130" r="120"/>
+    </svg>
+    <div class="timer-display" id="timerDisplay">25:00</div>
+  </div>
+
+  <div class="buttons">
+    <button class="btn-primary" id="btnStart" onclick="toggleTimer()">开始</button>
+    <button class="btn-secondary" onclick="resetTimer()">重置</button>
+    <button class="btn-secondary" onclick="skipTimer()">跳过</button>
+  </div>
+
+  <div class="session-dots" id="sessionDots"></div>
+</div>
+
+<script>
+  const WORK_TIME = 25 * 60;
+  const SHORT_BREAK_TIME = 5 * 60;
+  const LONG_BREAK_TIME = 15 * 60;
+  const SESSIONS_BEFORE_LONG_BREAK = 4;
+  const CIRCUMFERENCE = 2 * Math.PI * 120;
+
+  let state = 'idle';
+  let mode = 'work';
+  let timeLeft = WORK_TIME;
+  let totalTime = WORK_TIME;
+  let sessionCount = 0;
+  let intervalId = null;
+
+  const $ = id => document.getElementById(id);
+  const timerDisplay = $('timerDisplay');
+  const progressCircle = $('progressCircle');
+  const modeDot = $('modeDot');
+  const modeText = $('modeText');
+  const btnStart = $('btnStart');
+  const sessionDots = $('sessionDots');
+
+  const modeConfig = {
+    work:       { stroke: '#e74c3c', glow: 'rgba(231,76,60,0.35)',  label: '专注',   dot: '#e74c3c' },
+    shortBreak: { stroke: '#2ecc71', glow: 'rgba(46,204,113,0.35)',  label: '短休息', dot: '#2ecc71' },
+    longBreak:  { stroke: '#3498db', glow: 'rgba(52,152,219,0.35)',  label: '长休息', dot: '#3498db' },
+  };
+
+  // --- Init ---
+  progressCircle.style.strokeDasharray = CIRCUMFERENCE;
+  progressCircle.style.strokeDashoffset = '0';
+  applyModeStyle();
+  updateDisplay();
+  renderSessionDots();
+
+  // --- Timer controls ---
+  function toggleTimer() {
+    if (state === 'idle') startTimer();
+    else if (state === 'running') pauseTimer();
+    else if (state === 'paused') resumeTimer();
+  }
+
+  function startTimer() {
+    state = 'running';
+    intervalId = setInterval(tick, 1000);
+    btnStart.textContent = '暂停';
+  }
+
+  function pauseTimer() {
+    state = 'paused';
+    clearInterval(intervalId);
+    intervalId = null;
+    btnStart.textContent = '继续';
+  }
+
+  function resumeTimer() {
+    state = 'running';
+    intervalId = setInterval(tick, 1000);
+    btnStart.textContent = '暂停';
+  }
+
+  function resetTimer() {
+    state = 'idle';
+    clearInterval(intervalId);
+    intervalId = null;
+    timeLeft = totalTime;
+    btnStart.textContent = '开始';
+    updateDisplay();
+    updateProgressRing();
+    document.title = '番茄钟';
+  }
+
+  function skipTimer() {
+    clearInterval(intervalId);
+    intervalId = null;
+    // Skip does NOT count current session — just switch mode
+    if (mode === 'work') {
+      sessionCount++;
+      renderSessionDots();
+    }
+    mode = (mode === 'work')
+      ? (sessionCount > 0 && sessionCount % SESSIONS_BEFORE_LONG_BREAK === 0 ? 'longBreak' : 'shortBreak')
+      : 'work';
+    totalTime = mode === 'work' ? WORK_TIME : mode === 'shortBreak' ? SHORT_BREAK_TIME : LONG_BREAK_TIME;
+    state = 'idle';
+    timeLeft = totalTime;
+    applyModeStyle();
+    updateDisplay();
+    updateProgressRing();
+    btnStart.textContent = '开始';
+    document.title = '番茄钟';
+  }
+
+  // --- Tick ---
+  function tick() {
+    if (timeLeft > 0) {
+      timeLeft--;
+      updateDisplay();
+      updateProgressRing();
+      document.title = formatTime(timeLeft) + ' - ' + modeConfig[mode].label;
+    } else {
+      clearInterval(intervalId);
+      intervalId = null;
+      onSessionComplete();
+    }
+  }
+
+  function onSessionComplete() {
+    playChime();
+    if (mode === 'work') {
+      sessionCount++;
+      renderSessionDots();
+    }
+    sendNotification();
+
+    mode = (mode === 'work')
+      ? (sessionCount > 0 && sessionCount % SESSIONS_BEFORE_LONG_BREAK === 0 ? 'longBreak' : 'shortBreak')
+      : 'work';
+    totalTime = mode === 'work' ? WORK_TIME : mode === 'shortBreak' ? SHORT_BREAK_TIME : LONG_BREAK_TIME;
+
+    state = 'idle';
+    timeLeft = totalTime;
+    applyModeStyle();
+    updateDisplay();
+    updateProgressRing();
+    btnStart.textContent = '开始';
+    document.title = '番茄钟';
+  }
+
+  // --- Display ---
+  function updateDisplay() {
+    timerDisplay.textContent = formatTime(timeLeft);
+  }
+
+  function updateProgressRing() {
+    progressCircle.style.strokeDashoffset = CIRCUMFERENCE * (timeLeft / totalTime);
+  }
+
+  function applyModeStyle() {
+    var c = modeConfig[mode];
+    progressCircle.style.stroke = c.stroke;
+    progressCircle.style.filter = 'drop-shadow(0 0 8px ' + c.glow + ')';
+    modeDot.style.background = c.dot;
+    modeDot.style.boxShadow = '0 0 6px ' + c.glow;
+    modeText.textContent = c.label;
+    btnStart.style.background = c.stroke;
+    btnStart.style.boxShadow = '0 4px 15px ' + c.glow;
+  }
+
+  function formatTime(seconds) {
+    var m = Math.floor(seconds / 60);
+    var s = seconds % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function renderSessionDots() {
+    var html = '';
+    for (var i = 0; i < SESSIONS_BEFORE_LONG_BREAK; i++) {
+      var done = i < (sessionCount % SESSIONS_BEFORE_LONG_BREAK);
+      html += '<div class="session-dot' + (done ? ' done' : '') + '"></div>';
+    }
+    sessionDots.innerHTML = html;
+  }
+
+  // --- Audio ---
+  function playChime() {
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [523.25, 659.25, 783.99].forEach(function(freq, i) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.3, ctx.currentTime + i * 0.15);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + i * 0.15 + 0.4);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + i * 0.15);
+        osc.stop(ctx.currentTime + i * 0.15 + 0.4);
+      });
+    } catch (_) {}
+  }
+
+  // --- Notification ---
+  function sendNotification() {
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'granted') {
+      showNotification();
+    } else if (Notification.permission !== 'denied') {
+      Notification.requestPermission().then(function(p) {
+        if (p === 'granted') showNotification();
+      });
+    }
+  }
+
+  function showNotification() {
+    var titles = { work: '休息时间到！', shortBreak: '休息结束，开始专注！', longBreak: '长休息结束，开始新一轮！' };
+    var body = mode === 'work' ? '已完成 ' + (sessionCount + 1) + ' 个番茄' : '点击回到番茄钟';
+    new Notification(titles[mode] || '时间到！', {
+      body: body,
+      icon: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🍅</text></svg>')
+    });
+  }
+
+  document.addEventListener('click', function requestNotify() {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+  }, { once: true });
+</script>
+</body>
+</html>
